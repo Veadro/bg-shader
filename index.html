@@ -1,0 +1,490 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width,initial-scale=1" />
+  <title>Cyberpunk Background Shader</title>
+  <link rel="stylesheet" href="./style.css" />
+</head>
+<body>
+  <canvas id="c"></canvas>
+
+  <!-- Your UI sits above the canvas -->
+  <main class="ui">
+    <nav class="side-menu" id="side-menu">
+      <div class="menu-header">
+        <button class="menu-toggle" onclick="toggleMenu()" title="Toggle menu">‹</button>
+        <span class="menu-title">HOME OS</span>
+      </div>
+      <ul class="menu-list" id="menu-list">
+        <!-- Menu items injected via JS -->
+      </ul>
+      <div class="system-status">
+        <span class="status-dot"></span> SYSTEM ONLINE
+      </div>
+    </nav>
+
+    <div class="dashboard" id="dashboard">
+      <!-- Widgets injected via JS -->
+    </div>
+
+    <!-- Climate Modal -->
+    <div id="climate-modal" class="modal-overlay" onclick="closeModal(event)">
+      <div class="modal-content" onclick="event.stopPropagation()">
+        <div class="modal-header">
+          <h2>Climate Control</h2>
+          <button class="close-btn" onclick="closeModal(event)">✕</button>
+        </div>
+        <div class="modal-body">
+          <div class="temp-control">
+            <button class="temp-btn" onclick="changeTemp(-1)">-</button>
+            <div class="temp-display"><span id="modal-temp">72</span>&deg;</div>
+            <button class="temp-btn" onclick="changeTemp(1)">+</button>
+          </div>
+          <div class="mode-control">
+            <button class="mode-btn" id="mode-cool" onclick="changeMode('Cool')">Cool</button>
+            <button class="mode-btn" id="mode-heat" onclick="changeMode('Heat')">Heat</button>
+            <button class="mode-btn" id="mode-auto" onclick="changeMode('Auto')">Auto</button>
+          </div>
+        </div>
+      </div>
+    </div>
+  </main>
+
+  <script type="module">
+    const canvas = document.getElementById("c");
+    const gl = canvas.getContext("webgl", {
+      alpha: true,
+      antialias: false,
+      depth: false,
+      stencil: false,
+      premultipliedAlpha: true,
+      preserveDrawingBuffer: false,
+      powerPreference: "high-performance"
+    });
+
+    if (!gl) {
+      document.body.classList.add("no-webgl");
+      throw new Error("WebGL not supported");
+    }
+
+    // --- Vertex shader (fullscreen quad)
+    const vsSource = `
+      attribute vec2 a_pos;
+      varying vec2 v_uv;
+      void main() {
+        v_uv = a_pos * 0.5 + 0.5;
+        gl_Position = vec4(a_pos, 0.0, 1.0);
+      }
+    `;
+
+    // --- Fragment shader (fog drift + refraction + glow + grain)
+    const fsSource = `
+      precision mediump float;
+      varying vec2 v_uv;
+
+      uniform sampler2D u_tex;
+      uniform vec2 u_res;
+      uniform float u_time;
+
+      float hash(vec2 p) {
+        p = fract(p * vec2(123.34, 456.21));
+        p += dot(p, p + 34.345);
+        return fract(p.x * p.y);
+      }
+
+      float noise(vec2 p) {
+        vec2 i = floor(p);
+        vec2 f = fract(p);
+        float a = hash(i);
+        float b = hash(i + vec2(1.0, 0.0));
+        float c = hash(i + vec2(0.0, 1.0));
+        float d = hash(i + vec2(1.0, 1.0));
+        vec2 u = f * f * (3.0 - 2.0 * f);
+        return mix(a, b, u.x) + (c - a) * u.y * (1.0 - u.x) + (d - b) * u.x * u.x * u.y;
+      }
+
+      float fbm(vec2 p) {
+        float v = 0.0;
+        float a = 0.5;
+        for (int i = 0; i < 5; i++) {
+          v += a * noise(p);
+          p *= 2.0;
+          a *= 0.5;
+        }
+        return v;
+      }
+
+      float luma(vec3 c) { return dot(c, vec3(0.2126, 0.7152, 0.0722)); }
+
+      void main() {
+        vec2 uv = v_uv;
+
+        float t = u_time;
+
+        // Fog field (slow drifting FBM)
+        vec2 fogUV = uv * vec2(u_res.x / u_res.y, 1.0);
+        fogUV *= 1.35;
+        fogUV += vec2(0.03 * t, -0.018 * t);
+
+        float fogA = fbm(fogUV * 2.0 + 10.0);
+        float fogB = fbm(fogUV * 3.5 - 4.0);
+        float fogMix = mix(fogA, fogB, 0.45);
+
+        // Distortion strength (tiny, cinematic)
+        float distort = (fogMix - 0.5) * 0.018;
+
+        // Micro-distortion for “wet air”
+        float micro = (noise(uv * u_res.xy * 0.015 + t * 0.6) - 0.5) * 0.003;
+
+        vec2 duv = vec2(distort + micro, -distort * 0.6);
+
+        // Sample background
+        vec3 col = texture2D(u_tex, uv + duv).rgb;
+
+        // Fog tint (warm cyberpunk yellow)
+        vec3 fogCol = vec3(0.85, 0.78, 0.15);
+        float fogAmt = smoothstep(0.35, 0.95, fogMix) * 0.22;
+        col = mix(col, col + fogCol * fogAmt, 0.65);
+
+        // Glow lift
+        float lum = luma(col);
+        float glow = smoothstep(0.55, 1.0, lum) * 0.18;
+        col += glow * vec3(0.9, 0.75, 0.18);
+
+        // Vignette
+        vec2 p = uv - 0.5;
+        float vign = smoothstep(0.9, 0.25, dot(p, p));
+        col *= mix(0.88, 1.0, vign);
+
+        // Film grain
+        float g = hash(uv * u_res.xy + fract(t) * 999.0);
+        col += (g - 0.5) * 0.02;
+
+        gl_FragColor = vec4(col, 1.0);
+      }
+    `;
+
+    function compileShader(type, source) {
+      const s = gl.createShader(type);
+      gl.shaderSource(s, source);
+      gl.compileShader(s);
+      if (!gl.getShaderParameter(s, gl.COMPILE_STATUS)) {
+        const msg = gl.getShaderInfoLog(s);
+        gl.deleteShader(s);
+        throw new Error(msg || "Shader compile failed");
+      }
+      return s;
+    }
+
+    function createProgram(vs, fs) {
+      const p = gl.createProgram();
+      gl.attachShader(p, vs);
+      gl.attachShader(p, fs);
+      gl.linkProgram(p);
+      if (!gl.getProgramParameter(p, gl.LINK_STATUS)) {
+        const msg = gl.getProgramInfoLog(p);
+        gl.deleteProgram(p);
+        throw new Error(msg || "Program link failed");
+      }
+      return p;
+    }
+
+    const vs = compileShader(gl.VERTEX_SHADER, vsSource);
+    const fs = compileShader(gl.FRAGMENT_SHADER, fsSource);
+    const program = createProgram(vs, fs);
+    gl.useProgram(program);
+
+    // Fullscreen quad
+    const buf = gl.createBuffer();
+    gl.bindBuffer(gl.ARRAY_BUFFER, buf);
+    gl.bufferData(gl.ARRAY_BUFFER, new Float32Array([
+      -1, -1,
+       1, -1,
+      -1,  1,
+      -1,  1,
+       1, -1,
+       1,  1,
+    ]), gl.STATIC_DRAW);
+
+    const aPos = gl.getAttribLocation(program, "a_pos");
+    gl.enableVertexAttribArray(aPos);
+    gl.vertexAttribPointer(aPos, 2, gl.FLOAT, false, 0, 0);
+
+    const uRes = gl.getUniformLocation(program, "u_res");
+    const uTime = gl.getUniformLocation(program, "u_time");
+    const uTex = gl.getUniformLocation(program, "u_tex");
+
+    // Texture setup
+    const tex = gl.createTexture();
+    gl.bindTexture(gl.TEXTURE_2D, tex);
+    // Match image orientation to screen-space UVs.
+    gl.pixelStorei(gl.UNPACK_FLIP_Y_WEBGL, true);
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE);
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR);
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.LINEAR);
+
+    // Placeholder 1x1 while image loads
+    gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, 1, 1, 0, gl.RGBA, gl.UNSIGNED_BYTE, new Uint8Array([0,0,0,255]));
+
+    gl.uniform1i(uTex, 0);
+
+    function resize() {
+      // Cap DPR to protect iPad/phones
+      const dpr = Math.min(window.devicePixelRatio || 1, 1.5);
+      const w = Math.floor(innerWidth * dpr);
+      const h = Math.floor(innerHeight * dpr);
+      canvas.width = w;
+      canvas.height = h;
+      canvas.style.width = innerWidth + "px";
+      canvas.style.height = innerHeight + "px";
+      gl.viewport(0, 0, w, h);
+      gl.uniform2f(uRes, w, h);
+    }
+    addEventListener("resize", resize, { passive: true });
+    resize();
+
+    // Load background image
+    const img = new Image();
+    img.src = "./bg.png";
+    img.crossOrigin = "anonymous";
+    await img.decode();
+
+    gl.bindTexture(gl.TEXTURE_2D, tex);
+    gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, img);
+
+    // Render loop (set TARGET_DT to 1000/30 for 30fps)
+    let start = performance.now();
+    let last = 0;
+    const TARGET_DT = 1000 / 60;
+
+    let running = true;
+    document.addEventListener("visibilitychange", () => {
+      running = !document.hidden;
+      if (running) requestAnimationFrame(frame);
+    });
+
+    function frame(now) {
+      if (!running) return;
+      const dt = now - last;
+      if (dt >= TARGET_DT) {
+        last = now;
+        gl.uniform1f(uTime, (now - start) * 0.001);
+        gl.drawArrays(gl.TRIANGLES, 0, 6);
+      }
+      requestAnimationFrame(frame);
+    }
+    requestAnimationFrame(frame);
+
+    // --- UI Templating Logic ---
+    let currentConfig = null;
+    let currentRoom = 'living-room';
+
+    async function loadUI() {
+      try {
+        const res = await fetch('./config.json');
+        currentConfig = await res.json();
+        
+        // Find active room from config if not set
+        const activeMenu = currentConfig.menu.find(m => m.active);
+        if (activeMenu) {
+          currentRoom = activeMenu.id;
+        }
+
+        renderMenu();
+        renderDashboard();
+      } catch (err) {
+        console.error('Error loading UI config:', err);
+      }
+    }
+
+    function renderMenu() {
+      const menuList = document.getElementById('menu-list');
+      if (menuList && currentConfig.menu) {
+        menuList.innerHTML = currentConfig.menu.map(item => `
+          <li><button class="menu-btn ${item.id === currentRoom ? 'active' : ''}" onclick="switchRoom('${item.id}')"><span>${item.label}</span></button></li>
+        `).join('');
+      }
+    }
+
+    function renderDashboard() {
+      const dashboard = document.getElementById('dashboard');
+      if (dashboard && currentConfig.rooms && currentConfig.rooms[currentRoom]) {
+        const widgets = currentConfig.rooms[currentRoom];
+        dashboard.innerHTML = widgets.map(widget => {
+          if (widget.type === 'climate') {
+            return `
+              <div class="widget-card hvac-card interactive" onclick="openClimateModal()">
+                <div class="widget-header">
+                  <span class="widget-title">${widget.title}</span>
+                  <div class="toggle-switch ${widget.active ? 'active' : ''}" onclick="event.stopPropagation(); toggleWidget(this)"></div>
+                </div>
+                <div class="hvac-dial">
+                  <div class="dial-ring"></div>
+                  <div class="dial-value">
+                    <span class="temp">${widget.temperature}&deg;</span>
+                    <span class="mode">${widget.mode}</span>
+                  </div>
+                </div>
+                <div class="hvac-stats">
+                  <div class="stat"><span>Fan:</span> ${widget.fan}</div>
+                  <div class="stat"><span>Humidity:</span> ${widget.humidity}%</div>
+                </div>
+              </div>
+            `;
+          } else if (widget.type === 'security') {
+            return `
+              <div class="widget-card camera-card">
+                <div class="widget-header">
+                  <span class="widget-title">${widget.title}</span>
+                  <div class="toggle-switch ${widget.active ? 'active' : ''}"></div>
+                </div>
+                <div class="camera-feed">
+                  <div class="feed-overlay">
+                    <span class="rec-dot"></span> LIVE
+                  </div>
+                  <div class="feed-placeholder">
+                    <div class="lock-icon">&#128274;</div>
+                    <div class="secure-text">${widget.status}</div>
+                  </div>
+                </div>
+                ${widget.alert ? `
+                <div class="alert-bar">
+                  <span class="alert-icon">&#9888;</span> ${widget.alert}
+                </div>` : ''}
+              </div>
+            `;
+          } else if (widget.type === 'scenes') {
+            return `
+              <div class="widget-card scenes-card">
+                <div class="widget-header">
+                  <span class="widget-title">${widget.title}</span>
+                  <span class="dots">...</span>
+                </div>
+                <div class="scene-list">
+                  ${widget.scenes.map((scene, index) => `
+                    <button class="scene-btn ${scene.glow} ${scene.active ? 'active' : ''}" onclick="activateScene(${index})">${scene.label}</button>
+                  `).join('')}
+                </div>
+              </div>
+            `;
+          }
+          return '';
+        }).join('');
+      }
+    }
+
+    // Make switchRoom available globally for inline onclick handlers
+    window.switchRoom = function(roomId) {
+      if (currentRoom !== roomId) {
+        currentRoom = roomId;
+        renderMenu();
+        renderDashboard();
+      }
+    };
+
+    window.toggleMenu = function() {
+      const menu = document.getElementById('side-menu');
+      menu.classList.toggle('collapsed');
+    };
+
+    window.toggleWidget = function(element) {
+      element.classList.toggle('active');
+    };
+
+    // --- Modal Logic ---
+    let activeClimateWidget = null;
+
+    window.openClimateModal = function() {
+      const widgets = currentConfig.rooms[currentRoom];
+      activeClimateWidget = widgets.find(w => w.type === 'climate');
+      if (!activeClimateWidget) return;
+
+      updateModalUI();
+      document.getElementById('climate-modal').classList.add('active');
+    };
+
+    window.closeModal = function(event) {
+      if (event) event.stopPropagation();
+      document.getElementById('climate-modal').classList.remove('active');
+      activeClimateWidget = null;
+    };
+
+    window.changeTemp = function(delta) {
+      if (!activeClimateWidget) return;
+      activeClimateWidget.temperature += delta;
+      updateModalUI();
+      renderDashboard(); // Update background card
+    };
+
+    window.changeMode = function(mode) {
+      if (!activeClimateWidget) return;
+      activeClimateWidget.mode = mode;
+      updateModalUI();
+      renderDashboard(); // Update background card
+    };
+
+    window.activateScene = function(sceneIndex) {
+      const widgets = currentConfig.rooms[currentRoom];
+      const scenesWidget = widgets.find(w => w.type === 'scenes');
+      if (!scenesWidget) return;
+
+      // Update config
+      scenesWidget.scenes.forEach(s => s.active = false);
+      scenesWidget.scenes[sceneIndex].active = true;
+      
+      // Find all scene buttons
+      const sceneButtons = document.querySelectorAll('.scene-btn');
+      sceneButtons.forEach((btn, idx) => {
+        btn.classList.remove('active');
+      });
+      
+      // Force reflow - browser needs to see "no active state" before applying the transition
+      void sceneButtons[sceneIndex].offsetWidth;
+      
+      // Add active class to clicked button - this triggers the 4s CSS transition
+      if (sceneButtons[sceneIndex]) {
+        sceneButtons[sceneIndex].classList.add('active');
+      }
+    };
+
+    function updateModalUI() {
+      if (!activeClimateWidget) return;
+      document.getElementById('modal-temp').innerText = activeClimateWidget.temperature;
+      
+      // Update mode buttons
+      document.querySelectorAll('.mode-btn').forEach(btn => {
+        btn.classList.remove('active');
+        btn.style.borderColor = '';
+        btn.style.color = '';
+        btn.style.background = '';
+        btn.style.boxShadow = '';
+      });
+      
+      const activeBtn = document.getElementById(`mode-${activeClimateWidget.mode.toLowerCase()}`);
+      if (activeBtn) {
+        activeBtn.classList.add('active');
+        if (activeClimateWidget.mode === 'Cool') {
+          activeBtn.style.borderColor = '#00d4ff';
+          activeBtn.style.color = '#00d4ff';
+          activeBtn.style.background = 'rgba(0, 212, 255, 0.15)';
+          activeBtn.style.boxShadow = '0 0 15px rgba(0, 212, 255, 0.2)';
+        } else if (activeClimateWidget.mode === 'Heat') {
+          activeBtn.style.borderColor = '#ff3333';
+          activeBtn.style.color = '#ff3333';
+          activeBtn.style.background = 'rgba(255, 51, 51, 0.15)';
+          activeBtn.style.boxShadow = '0 0 15px rgba(255, 51, 51, 0.2)';
+        } else {
+          activeBtn.style.borderColor = '#ffb703';
+          activeBtn.style.color = '#ffb703';
+          activeBtn.style.background = 'rgba(255, 183, 3, 0.15)';
+          activeBtn.style.boxShadow = '0 0 15px rgba(255, 183, 3, 0.2)';
+        }
+      }
+    }
+
+    loadUI();
+  </script>
+</body>
+</html>

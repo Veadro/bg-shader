@@ -1,0 +1,93 @@
+{
+  "menu": [
+    { "id": "living-room", "label": "Living Room", "active": true },
+    { "id": "bedroom", "label": "Bedroom" },
+    { "id": "kitchen", "label": "Kitchen" },
+    { "id": "garage", "label": "Garage" }
+  ],
+  "rooms": {
+    "living-room": [
+      {
+        "type": "climate",
+        "title": "Climate",
+        "active": true,
+        "temperature": 72,
+        "mode": "Cool",
+        "fan": "Medium",
+        "humidity": 48
+      },
+      {
+        "type": "security",
+        "title": "Security",
+        "active": true,
+        "status": "All Secure",
+        "alert": "Motion Detected"
+      },
+      {
+        "type": "scenes",
+        "title": "Quick Scenes",
+        "scenes": [
+          { "label": "Deep Sleep", "glow": "blue-glow" },
+          { "label": "Wake Bloom", "glow": "orange-glow", "active": true },
+          { "label": "Movie Cave", "glow": "red-glow" }
+        ]
+      }
+    ],
+    "bedroom": [
+      {
+        "type": "climate",
+        "title": "Climate",
+        "active": true,
+        "temperature": 68,
+        "mode": "Cool",
+        "fan": "Low",
+        "humidity": 45
+      },
+      {
+        "type": "scenes",
+        "title": "Quick Scenes",
+        "scenes": [
+          { "label": "Morning Light", "glow": "orange-glow" },
+          { "label": "Reading", "glow": "blue-glow", "active": true },
+          { "label": "Sleep", "glow": "red-glow" }
+        ]
+      }
+    ],
+    "kitchen": [
+      {
+        "type": "climate",
+        "title": "Climate",
+        "active": false,
+        "temperature": 74,
+        "mode": "Auto",
+        "fan": "Auto",
+        "humidity": 50
+      },
+      {
+        "type": "security",
+        "title": "Security",
+        "active": true,
+        "status": "All Secure",
+        "alert": ""
+      }
+    ],
+    "garage": [
+      {
+        "type": "security",
+        "title": "Security",
+        "active": true,
+        "status": "Door Closed",
+        "alert": ""
+      },
+      {
+        "type": "scenes",
+        "title": "Quick Scenes",
+        "scenes": [
+          { "label": "Arriving", "glow": "blue-glow" },
+          { "label": "Leaving", "glow": "orange-glow" },
+          { "label": "Workshop", "glow": "red-glow", "active": true }
+        ]
+      }
+    ]
+  }
+}

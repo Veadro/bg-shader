@@ -1,0 +1,22 @@
+{
+  "name": "bg-shader-home-os",
+  "version": "1.0.0",
+  "description": "Cyberpunk home automation UI with WebGL shader background",
+  "main": "server.js",
+  "type": "module",
+  "scripts": {
+    "start": "node server.js",
+    "test": "playwright test",
+    "test:ui": "playwright test --ui",
+    "test:debug": "playwright test --debug"
+  },
+  "keywords": ["webgl", "shader", "home-automation", "ui"],
+  "author": "",
+  "license": "MIT",
+  "devDependencies": {
+    "@playwright/test": "^1.40.0"
+  },
+  "dependencies": {
+    "express": "^4.18.2"
+  }
+}
